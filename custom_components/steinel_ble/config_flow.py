@@ -42,6 +42,7 @@ from .const import (
     CONF_SENSOR_SCHEMA_VERSION,
     CONF_SOURCE_ADDRESS,
     CONF_STATIC_OOB,
+    CONF_SYNC_CLOCK,
     DEFAULT_ADVERTISEMENT_TIMEOUT,
     DEFAULT_BRIGHTNESS_DELAY,
     DEFAULT_COMMAND_TIMEOUT,
@@ -52,6 +53,7 @@ from .const import (
     DEFAULT_REPORT_LIGHT_CHANGES,
     DEFAULT_RESTORE_BRIGHTNESS,
     DEFAULT_SENSOR_INTERVAL,
+    DEFAULT_SYNC_CLOCK,
     DOMAIN,
     MESH_PROXY_SERVICE,
     RS_PRO_R20_SC_PRODUCT_ID,
@@ -485,6 +487,10 @@ class SteinelOptionsFlow(OptionsFlow):
                             DEFAULT_ADVERTISEMENT_TIMEOUT,
                         ),
                     ): number(30, 900, 10),
+                    vol.Required(
+                        CONF_SYNC_CLOCK,
+                        default=options.get(CONF_SYNC_CLOCK, DEFAULT_SYNC_CLOCK),
+                    ): BooleanSelector(),
                     vol.Optional(
                         CONF_GROUP_ADDRESS,
                         description={

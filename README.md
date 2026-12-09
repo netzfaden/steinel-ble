@@ -375,6 +375,28 @@ including for imported devices:
 Tested on two imported RS PRO R20 SC lamps with firmware 4.2.27 and HA
 2026.12.1: sensor discovery, Light LC controls and motion-triggered state
 updates.
+### Lamp clock and schedule
+
+Lamps with a Mesh Time Server and Scheduler Server run their own schedule,
+for example a day scene in the morning and a night scene in the evening, on
+the lamp's clock. On two RS PRO R20 SC lamps this clock was found at a stale
+time (one lamp months behind), and one lamp later reported a stale time again
+without a known power loss. The lamps were then in the night scene in the
+evening: the scheduler only acts when its clock reaches an entry, so a wrong
+clock leaves the wrong scene active.
+
+The optional *clock synchronisation* writes to the lamp and is therefore off
+by default, including for imported devices. When enabled, HA reads the Time
+Server on every connection and every 12 hours (one hour after a failed
+attempt), sets it with Time Set when it differs by more than 5 seconds or in
+its UTC offset, and verifies the result with a new Time Get. On connection or
+after a correction, HA reads the lamp's fixed-time scheduler entries and
+recalls the scene they prescribe for the current time, but only if the active
+scene belongs to the schedule; a mode selected outside the schedule is kept.
+The cached Light LC values are read again afterwards.
+
+Tested on two imported RS PRO R20 SC lamps with firmware 4.2.27 and HA
+2026.12.1: clock correction and scheduled scene recall.
 
 ### Connection options
 
@@ -390,6 +412,7 @@ the device and choose *Configure* to adjust:
   unreachable; and
 - a one-time rescan of Composition Data and sensor properties; and
 - the optional light-change reporting described for the RS PRO R20 SC.
+- the optional clock synchronisation described under *Lamp clock and schedule*.
 
 Changing an option reloads only that device. Persistent BLE connections remain
 the default and provide the fastest response. Enabling idle disconnect frees a
