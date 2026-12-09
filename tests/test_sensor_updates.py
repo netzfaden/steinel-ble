@@ -237,3 +237,118 @@ def test_sensor_discovery_uses_decoded_values(sensors):
     coordinator._update_entry.assert_called_once_with(
         {"sensor_properties": {"12": ["motion"]}, "sensor_schema_version": 3}
     )
+
+
+@pytest.mark.parametrize("drift", [0, -7160824])
+def test_time_sync_sets_clock_only_when_drifted(sensors, drift):
+    from datetime import UTC, datetime
+
+    coordinator = sensors.coordinator
+    config = types.SimpleNamespace(time_zone="UTC")
+    coordinator.hass = types.SimpleNamespace(config=config)
+    coordinator.elements = [
+        types.SimpleNamespace(address=12, vendor_models=set(), sig_models={0x1200})
+    ]
+    coordinator._async_apply_scheduled_scene = AsyncMock()
+    coordinator.entry.options = {"sync_clock": True}
+    time_sync = sys.modules[f"{coordinator.__module__.rpartition('.')[0]}.time_sync"]
+    sent = []
+    clock = {"offset": drift}
+
+    async def reply(address, opcode, parameters, **_kwargs):
+        sent.append(opcode)
+        if opcode == 0x5C:
+            clock["offset"] = 0
+            return  # Like the R20 SC, sometimes no Time Status follows a Set.
+        now = datetime.now(UTC).timestamp() + clock["offset"]
+        await sensors.deliver(time_sync.encode_time_set(now, 0), 0x5D, 12)
+
+    sensors.node.send_access.side_effect = reply
+    module = sys.modules[coordinator.__module__]
+    module.TIME_REQUEST_TIMEOUT = 0.05
+    asyncio.run(coordinator._async_sync_device_time(force=True))
+    assert sent == ([0x8237] if drift == 0 else [0x8237, 0x5C, 0x8237])
+    assert coordinator._next_time_sync > datetime.now(UTC)
+    # A forced check (connect) or a corrected clock re-evaluates the schedule.
+    coordinator._async_apply_scheduled_scene.assert_awaited_once_with(12)
+
+
+@pytest.mark.parametrize(("current", "recalled"), [(8, True), (3, False), (5, False)])
+def test_scheduled_scene_is_restored_but_manual_scene_kept(sensors, current, recalled):
+    from datetime import datetime
+
+    coordinator = sensors.coordinator
+    config = types.SimpleNamespace(time_zone="UTC")
+    coordinator.hass = types.SimpleNamespace(config=config)
+    coordinator.elements = [
+        types.SimpleNamespace(address=12, vendor_models=set(), sig_models={0x1206})
+    ]
+    module = sys.modules[coordinator.__module__]
+    # Daytime between the 06:30 (scene 3) and 22:15 (scene 8) entries.
+    noon = datetime(2025, 3, 5, 12, 0, tzinfo=module.UTC)
+    module.datetime = types.SimpleNamespace(now=lambda tz=None: noon)
+    schedule = [
+        bytes.fromhex(h)
+        for h in (
+            "40fe7f603ce02f000300",
+            "41fe7f609dfd2f000300",
+            "42fe7f601fe02f000800",
+            "43fe7f60bafd2f000300",
+        )
+    ]
+    sent = []
+
+    async def reply(address, opcode, parameters, **_kwargs):
+        sent.append((opcode, parameters))
+        if opcode == 0x8249:
+            await sensors.deliver(b"\x0f\x00", 0x824A, 12)
+        elif opcode == 0x8248:
+            await sensors.deliver(schedule[parameters[0]], 0x5F, 12)
+        elif opcode == 0x8241:
+            await sensors.deliver(b"\x00" + current.to_bytes(2, "little"), 0x5E, 12)
+        elif opcode == 0x8242:
+            await sensors.deliver(b"\x00" + parameters[:2], 0x5E, 12)
+
+    sensors.node.send_access.side_effect = reply
+    try:
+        asyncio.run(coordinator._async_apply_scheduled_scene(12))
+    finally:
+        module.datetime = datetime
+    recalls = [p for opcode, p in sent if opcode == 0x8242]
+    assert [p[:2] for p in recalls] == ([b"\x03\x00"] if recalled else [])
+
+
+def test_time_sync_is_off_by_default(sensors):
+    coordinator = sensors.coordinator
+    coordinator.entry.options = {}
+    coordinator.elements = [
+        types.SimpleNamespace(address=12, vendor_models=set(), sig_models={0x1200})
+    ]
+    asyncio.run(coordinator._async_sync_device_time(force=True))
+    sensors.node.send_access.assert_not_awaited()
+
+
+def test_failed_time_sync_is_not_repeated_on_every_poll(sensors):
+    from datetime import UTC, datetime
+
+    coordinator = sensors.coordinator
+    config = types.SimpleNamespace(time_zone="UTC")
+    coordinator.hass = types.SimpleNamespace(config=config)
+    coordinator.elements = [
+        types.SimpleNamespace(address=12, vendor_models=set(), sig_models={0x1200})
+    ]
+    coordinator._async_apply_scheduled_scene = AsyncMock()
+    coordinator.entry.options = {"sync_clock": True}
+    sent = []
+
+    async def reply(address, opcode, parameters, **_kwargs):
+        sent.append(opcode)  # The lamp never answers.
+
+    sensors.node.send_access.side_effect = reply
+    module = sys.modules[coordinator.__module__]
+    module.TIME_REQUEST_TIMEOUT = 0.05
+    asyncio.run(coordinator._async_sync_device_time(force=True))
+    asyncio.run(coordinator._async_sync_device_time())
+    assert sent == [0x8237]
+    assert coordinator._next_time_sync > datetime.now(UTC)
+    coordinator._async_apply_scheduled_scene.assert_not_awaited()
