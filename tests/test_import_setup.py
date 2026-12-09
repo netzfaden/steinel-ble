@@ -175,12 +175,12 @@ def test_rescan_restores_bindings_without_adding_or_binding_keys(integration):
     )
 
 
-@pytest.mark.parametrize("schema_version", [2, 3])
+@pytest.mark.parametrize("schema_version", [2, 3, 4])
 def test_sensor_parser_upgrade_repeats_detection_once(integration, schema_version):
     coordinator = _coordinator(integration)
     coordinator.entry.data["sensor_schema_version"] = schema_version
     asyncio.run(coordinator.async_setup())
-    if schema_version < 3:
+    if schema_version < 4:
         coordinator._async_detect_sensor_properties.assert_awaited_once()
     else:
         coordinator._async_detect_sensor_properties.assert_not_awaited()

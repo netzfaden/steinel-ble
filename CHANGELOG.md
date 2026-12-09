@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Support the RS PRO R20 SC (product 6952, firmware 4.2.27): detect motion and
+  illuminance on plain SIG Sensor Servers without the STEINEL Sensor Extension
+  with an unfiltered Sensor Get, which also enables its Light LC controls. The
+  sensor schema version is raised so existing entries probe once more.
+
 ## 0.10.0
 
 - Integrate molbrich-home's contribution from #8: native Mesh group control,

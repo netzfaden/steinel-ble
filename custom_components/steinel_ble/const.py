@@ -61,7 +61,7 @@ CONF_IMPORTED_ELEMENTS = "imported_elements"
 CONF_SOURCE_ADDRESS = "source_address"
 
 MODEL_SCHEMA_VERSION = 3
-SENSOR_SCHEMA_VERSION = 3
+SENSOR_SCHEMA_VERSION = 4
 
 NODE_PENDING = "pending_data"
 NODE_COMPLETE = "complete"
@@ -132,6 +132,7 @@ OP_GENERIC_ONPOWERUP_SET = 0x8213
 UNICAST_ADDRESS_MIN = 0x0001
 UNICAST_ADDRESS_MAX = 0x7FFF
 L830_PRODUCT_ID = "6939"
+RS_PRO_R20_SC_PRODUCT_ID = "6952"
 # Built-in STEINEL operating scenes: automatic, semi-automatic, switch mode,
 # Nightmatic and sensor Nightmatic.
 OPERATING_PROFILES = (3, 4, 5, 6, 7)

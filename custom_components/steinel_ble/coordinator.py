@@ -1222,6 +1222,12 @@ class SteinelCoordinator:
                 STEINEL_COMPANY_ID,
                 MODEL_STEINEL_SENSOR_EXTENSION,
             ) not in element.vendor_models:
+                if MODEL_SENSOR_SERVER in element.sig_models:
+                    names = await self._async_detect_sig_sensor_properties(
+                        element.address
+                    )
+                    if names:
+                        detected[str(element.address)] = names
                 continue
             names: list[str] = []
             for name, property_id in SENSOR_PROPERTIES.items():
@@ -1240,6 +1246,42 @@ class SteinelCoordinator:
                 CONF_SENSOR_SCHEMA_VERSION: SENSOR_SCHEMA_VERSION,
             }
         )
+
+    async def _async_detect_sig_sensor_properties(self, address: int) -> list[str]:
+        """Probe a plain SIG Sensor Server without the STEINEL extension.
+
+        Lamps such as the RS PRO R20 SC expose motion and daylight on SIG
+        Sensor Servers that only answer standard Sensor Gets. An unfiltered
+        Get returns every property the element measures in one status.
+        """
+        try:
+            node = await self.async_ensure_connected()
+            async with self._sensor_request_lock:
+                _src, parameters = await node.request(
+                    address, OP_SENSOR_GET, b"", OP_SENSOR_STATUS, timeout=3
+                )
+            values = decode_sensor_status(parameters)
+        except Exception:
+            _LOGGER.debug(
+                "SIG sensor probe failed on element 0x%04X", address, exc_info=True
+            )
+            return []
+        _LOGGER.debug(
+            "SIG sensor element 0x%04X reports properties %s",
+            address,
+            {f"0x{pid:04X}": raw.hex() for pid, raw in values.items()},
+        )
+        names = [
+            name
+            for name, property_id in SENSOR_PROPERTIES.items()
+            if property_id in values
+            and decode_sensor_value(name, values[property_id]).value is not None
+        ]
+        for name in names:
+            self.sensor_values[(address, name)] = decode_sensor_value(
+                name, values[SENSOR_PROPERTIES[name]]
+            )
+        return names
 
     async def async_get_lc_property(self, address: int, property_id: int) -> bytes:
         """Read a standard Light LC property."""

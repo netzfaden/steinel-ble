@@ -235,5 +235,34 @@ def test_sensor_discovery_uses_decoded_values(sensors):
     sensors.node.send_access.side_effect = reply
     asyncio.run(coordinator._async_detect_sensor_properties())
     coordinator._update_entry.assert_called_once_with(
-        {"sensor_properties": {"12": ["motion"]}, "sensor_schema_version": 3}
+        {"sensor_properties": {"12": ["motion"]}, "sensor_schema_version": 4}
     )
+
+
+def test_plain_sig_sensor_discovery(sensors):
+    """RS PRO R20 SC: SIG Sensor Servers without the STEINEL extension."""
+    coordinator = sensors.coordinator
+    coordinator.elements = [
+        types.SimpleNamespace(address=12, vendor_models=set(), sig_models=set()),
+        types.SimpleNamespace(
+            address=14, vendor_models=set(), sig_models={0x1100, 0x1101}
+        ),
+    ]
+    coordinator._update_entry = Mock()
+    requests = []
+
+    async def reply(address, opcode, parameters, **_kwargs):
+        requests.append((address, opcode, parameters))
+        # Motion 0% (Format A) and illuminance 123.45 lx (Format A, 3 bytes).
+        await sensors.deliver(b"\x40\x08\x00" + b"\xc4\x09\x39\x30\x00", 0x52, 14)
+
+    sensors.node.send_access.side_effect = reply
+    asyncio.run(coordinator._async_detect_sensor_properties())
+    assert requests == [(14, 0x8231, b"")]
+    coordinator._update_entry.assert_called_once_with(
+        {
+            "sensor_properties": {"14": ["motion", "illuminance"]},
+            "sensor_schema_version": 4,
+        }
+    )
+    assert coordinator.sensor_values[(14, "illuminance")].value == 123.45

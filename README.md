@@ -339,6 +339,25 @@ handling and separate group/permanent-light controls still need a hardware
 retest. L 830 scene changes (particularly scene 7) and OnPowerUp writes have
 not yet been verified on hardware.
 
+### RS PRO R20 SC
+
+The RS PRO R20 SC (product 6952) uses four elements: the light (primary),
+its Light LC controller (primary + 1) and two plain SIG Sensor Servers
+for motion (primary + 2) and daylight (primary + 3). The sensors do not
+carry the STEINEL Sensor Extension, so the integration probes every such
+element once with an unfiltered SIG Sensor Get and keeps the properties
+that return a valid value. The sensors' publication settings are not
+changed.
+Motion and illuminance are read by the shared sensor poll. The motion sensor
+only reports motion while it is detected and publishes to the lamp's own LC
+element, so the polled motion entity rarely shows detected motion; the lamp's
+native motion control is unaffected. While the lamp's light is on, the
+illuminance sensor reported an unknown value (0xFFFFFF) in our tests.
+An operating-mode selector is not offered for this model.
+
+Tested on two imported RS PRO R20 SC lamps with firmware 4.2.27 and HA
+2026.12.1: sensor discovery and Light LC controls.
+
 ### Connection options
 
 Open *Settings → Devices & services → STEINEL Connect Bluetooth Mesh*, select
