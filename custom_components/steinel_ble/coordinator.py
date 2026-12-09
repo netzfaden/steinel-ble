@@ -126,6 +126,7 @@ from .const import (
     OP_SENSOR_STATUS,
     OP_STEINEL_SENSOR_DATA_STATUS,
     OPERATING_PROFILES,
+    PRODUCT_NAMES,
     RS_PRO_R20_SC_PRODUCT_ID,
     SENSOR_SCHEMA_VERSION,
     STEINEL_COMPANY_ID,
@@ -209,19 +210,25 @@ class SteinelCoordinator:
             "proxy_connection_lock", asyncio.Lock()
         )
 
+    def _model_id(self) -> str | None:
+        product_id = self.entry.data.get(CONF_PRODUCT_ID)
+        return None if product_id is None else str(product_id)
+
+    def _model_name(self) -> str:
+        """Return the STEINEL model name, or the product ID when unknown."""
+        product_id = self._model_id()
+        if product_id is None:
+            return "Connect Bluetooth Mesh"
+        return PRODUCT_NAMES.get(product_id, f"Connect product {product_id}")
+
     @property
     def device_info(self) -> DeviceInfo:
         """Return Home Assistant device registry information."""
-        product_id = self.entry.data.get(CONF_PRODUCT_ID)
-        model = (
-            f"Connect product {product_id}"
-            if product_id is not None
-            else "Connect Bluetooth Mesh"
-        )
         return DeviceInfo(
             identifiers={(DOMAIN, self.address)},
             manufacturer="Steinel",
-            model=model,
+            model=self._model_name(),
+            model_id=self._model_id(),
             name=self.entry.title,
             sw_version=self.entry.data.get(CONF_FIRMWARE),
             hw_version=(
@@ -320,15 +327,11 @@ class SteinelCoordinator:
         if not self.is_remote(address):
             return self.device_info
         remote = self.node_primary(address)
-        product_id = self.entry.data.get(CONF_PRODUCT_ID)
         return DeviceInfo(
             identifiers={(DOMAIN, f"{self.address}_mesh_{remote:04x}")},
             manufacturer="Steinel",
-            model=(
-                f"Connect product {product_id} (via Mesh)"
-                if product_id is not None
-                else "Connect Bluetooth Mesh (via Mesh)"
-            ),
+            model=f"{self._model_name()} (via Mesh)",
+            model_id=self._model_id(),
             name=f"{self.entry.title} Mesh 0x{remote:04X}",
         )
 

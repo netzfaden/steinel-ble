@@ -136,6 +136,13 @@ UNICAST_ADDRESS_MIN = 0x0001
 UNICAST_ADDRESS_MAX = 0x7FFF
 L830_PRODUCT_ID = "6939"
 RS_PRO_R20_SC_PRODUCT_ID = "6952"
+# Model names of the STEINEL Connect product IDs this integration knows.
+PRODUCT_NAMES = {
+    "6939": "L 830 SC",
+    "6952": "RS PRO R20 SC",
+    "7643": "L 270 SC",
+    "7801": "L 810 SC",
+}
 # Built-in STEINEL operating scenes: automatic, semi-automatic, switch mode,
 # Nightmatic and sensor Nightmatic.
 OPERATING_PROFILES = (3, 4, 5, 6, 7)

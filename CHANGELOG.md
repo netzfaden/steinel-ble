@@ -9,6 +9,8 @@
 - Optional, off by default, R20 SC only: publish Light Lightness and Light LC
   status to the HA source address where the publication is unassigned, so
   motion-triggered light changes reach HA.
+- Show the model name (RS PRO R20 SC, L 830 SC, L 270 SC, L 810 SC) instead of
+  the bare product ID in the device registry; the ID becomes the model ID.
 
 ## 0.10.0
 
