@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Show the model name (RS PRO R20 SC, RS PRO 5100 SC, Spot DUO SC, L 830 SC,
+  L 270 SC, L 810 SC) instead of the bare product ID in the device registry;
+  the ID becomes the model ID.
+
 ## 0.13.2
 
 - If the Spot DUO SC model list times out, try binding the standard Sensor
