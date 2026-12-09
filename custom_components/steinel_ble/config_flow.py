@@ -35,6 +35,7 @@ from .const import (
     CONF_PRODUCT_ID,
     CONF_PROVISION_ATTEMPTS,
     CONF_REMOTE_NODE,
+    CONF_REPORT_LIGHT_CHANGES,
     CONF_RESTORE_BRIGHTNESS,
     CONF_SENSOR_INTERVAL,
     CONF_SENSOR_PROPERTIES,
@@ -48,10 +49,12 @@ from .const import (
     DEFAULT_DISCONNECT_WHEN_IDLE,
     DEFAULT_IDLE_DISCONNECT_DELAY,
     DEFAULT_PROVISION_ATTEMPTS,
+    DEFAULT_REPORT_LIGHT_CHANGES,
     DEFAULT_RESTORE_BRIGHTNESS,
     DEFAULT_SENSOR_INTERVAL,
     DOMAIN,
     MESH_PROXY_SERVICE,
+    RS_PRO_R20_SC_PRODUCT_ID,
     STEINEL_COMPANY_ID,
 )
 from .mesh_group import parse_group_address, validate_remote_address
@@ -406,6 +409,21 @@ class SteinelOptionsFlow(OptionsFlow):
                 mode=NumberSelectorMode.BOX,
             )
         )
+        r20_fields = (
+            {
+                vol.Required(
+                    CONF_REPORT_LIGHT_CHANGES,
+                    default=options.get(
+                        CONF_REPORT_LIGHT_CHANGES, DEFAULT_REPORT_LIGHT_CHANGES
+                    ),
+                ): BooleanSelector()
+            }
+            # Only imported R20 SC lamps leave their light models unpublished.
+            if str(self.config_entry.data.get(CONF_PRODUCT_ID))
+            == RS_PRO_R20_SC_PRODUCT_ID
+            and self.config_entry.data.get(CONF_EXISTING_MESH)
+            else {}
+        )
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
@@ -479,6 +497,7 @@ class SteinelOptionsFlow(OptionsFlow):
                             "suggested_value": options.get(CONF_REMOTE_NODE, "")
                         },
                     ): TextSelector(TextSelectorConfig()),
+                    **r20_fields,
                     vol.Required("rescan_models", default=False): BooleanSelector(),
                 }
             ),

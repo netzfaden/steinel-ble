@@ -24,6 +24,7 @@ CONF_SENSOR_SCHEMA_VERSION = "sensor_schema_version"
 CONF_DISCONNECT_WHEN_IDLE = "disconnect_when_idle"
 CONF_IDLE_DISCONNECT_DELAY = "idle_disconnect_delay"
 CONF_ADVERTISEMENT_TIMEOUT = "advertisement_timeout"
+CONF_REPORT_LIGHT_CHANGES = "report_light_changes"
 CONF_GROUP_ADDRESS = "group_address"
 CONF_REMOTE_NODE = "remote_node"
 CONF_LIGHT_STATES = "light_states"
@@ -37,6 +38,8 @@ DEFAULT_PROVISION_ATTEMPTS = 3
 DEFAULT_DISCONNECT_WHEN_IDLE = False
 DEFAULT_IDLE_DISCONNECT_DELAY = 30
 DEFAULT_ADVERTISEMENT_TIMEOUT = 180
+# Writes to the lamp; imported devices stay untouched unless enabled.
+DEFAULT_REPORT_LIGHT_CHANGES = False
 
 CONF_ADDRESS = "address"
 CONF_STATIC_OOB = "static_oob"
@@ -144,3 +147,5 @@ OP_CONFIG_MODEL_PUBLICATION_STATUS = 0x8019
 # Bluetooth Mesh group addresses (excluding the fixed all-* addresses).
 GROUP_ADDRESS_MIN = 0xC000
 GROUP_ADDRESS_MAX = 0xFEFF
+OP_CONFIG_SIG_MODEL_APP_GET = 0x804B
+OP_CONFIG_SIG_MODEL_APP_LIST = 0x804C

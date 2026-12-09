@@ -6,6 +6,9 @@
   illuminance on plain SIG Sensor Servers without the STEINEL Sensor Extension
   with an unfiltered Sensor Get, which also enables its Light LC controls. The
   sensor schema version is raised so existing entries probe once more.
+- Optional, off by default, R20 SC only: publish Light Lightness and Light LC
+  status to the HA source address where the publication is unassigned, so
+  motion-triggered light changes reach HA.
 
 ## 0.10.0
 

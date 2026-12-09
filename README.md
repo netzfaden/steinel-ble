@@ -355,8 +355,26 @@ native motion control is unaffected. While the lamp's light is on, the
 illuminance sensor reported an unknown value (0xFFFFFF) in our tests.
 An operating-mode selector is not offered for this model.
 
+One optional feature writes to the lamp and is therefore off by default,
+including for imported devices:
+
+- **Let the lamp report motion-triggered light changes.** On the imported
+  R20 SC lamps tested, the Light Lightness and Light LC servers did not
+  publish to HA, so HA never learned when the sensor switched the light.
+  With this option, both publications are set to the entry's HA source
+  address on setup and reconnection, but only where the publication address
+  is unassigned (or already this address), and with the AppKey index the
+  model is bound to. The *light control* entity then follows
+  motion-triggered changes. The option is only offered for imported R20 SC
+  lamps. Turning it off again stops further writes but does not clear a
+  publication that was already set.
+
+  Other imported models have not been checked, so the option is limited to
+  the R20 SC.
+
 Tested on two imported RS PRO R20 SC lamps with firmware 4.2.27 and HA
-2026.12.1: sensor discovery and Light LC controls.
+2026.12.1: sensor discovery, Light LC controls and motion-triggered state
+updates.
 
 ### Connection options
 
@@ -370,7 +388,8 @@ the device and choose *Configure* to adjust:
 - optional release of an idle BLE connection and the idle delay; and
 - the time after which a missing Bluetooth advertisement marks the device as
   unreachable; and
-- a one-time rescan of Composition Data and sensor properties.
+- a one-time rescan of Composition Data and sensor properties; and
+- the optional light-change reporting described for the RS PRO R20 SC.
 
 Changing an option reloads only that device. Persistent BLE connections remain
 the default and provide the fastest response. Enabling idle disconnect frees a

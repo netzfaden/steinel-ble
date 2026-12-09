@@ -49,6 +49,7 @@ from .const import (
     CONF_PRODUCT_ID,
     CONF_PROVISION_ATTEMPTS,
     CONF_REMOTE_NODE,
+    CONF_REPORT_LIGHT_CHANGES,
     CONF_RESTORE_BRIGHTNESS,
     CONF_SENSOR_INTERVAL,
     CONF_SENSOR_PROPERTIES,
@@ -64,6 +65,7 @@ from .const import (
     DEFAULT_DISCONNECT_WHEN_IDLE,
     DEFAULT_IDLE_DISCONNECT_DELAY,
     DEFAULT_PROVISION_ATTEMPTS,
+    DEFAULT_REPORT_LIGHT_CHANGES,
     DEFAULT_RESTORE_BRIGHTNESS,
     DEFAULT_SENSOR_INTERVAL,
     DEFAULT_UNICAST_ADDRESS,
@@ -89,6 +91,8 @@ from .const import (
     OP_CONFIG_MODEL_PUBLICATION_GET,
     OP_CONFIG_MODEL_PUBLICATION_SET,
     OP_CONFIG_MODEL_PUBLICATION_STATUS,
+    OP_CONFIG_SIG_MODEL_APP_GET,
+    OP_CONFIG_SIG_MODEL_APP_LIST,
     OP_GENERIC_ONOFF_GET,
     OP_GENERIC_ONOFF_SET,
     OP_GENERIC_ONOFF_SET_UNACK,
@@ -122,6 +126,7 @@ from .const import (
     OP_SENSOR_STATUS,
     OP_STEINEL_SENSOR_DATA_STATUS,
     OPERATING_PROFILES,
+    RS_PRO_R20_SC_PRODUCT_ID,
     SENSOR_SCHEMA_VERSION,
     STEINEL_COMPANY_ID,
 )
@@ -129,6 +134,7 @@ from .direct import DirectResetClient
 from .gatt import MeshGattTransport
 from .mesh import ElementComposition, MeshNode
 from .mesh_group import validate_remote_address
+from .mesh_keys import unpack_key_indexes
 from .provisioning import Provisioner, ProvisioningError
 from .sensor_protocol import (
     SENSOR_PROPERTIES,
@@ -497,6 +503,7 @@ class SteinelCoordinator:
         if self.entry.data.get(CONF_SENSOR_SCHEMA_VERSION, 0) < SENSOR_SCHEMA_VERSION:
             await self._async_detect_sensor_properties()
         await self._async_setup_l810_sensors()
+        await self._async_setup_status_publications()
         await self._async_refresh_light_states()
         self.available = True
         self.last_connected = datetime.now(UTC)
@@ -652,6 +659,7 @@ class SteinelCoordinator:
                         )
                         return
                     await self._async_setup_l270_publications()
+                    await self._async_setup_status_publications()
                     self.available = True
                     self.last_connected = datetime.now(UTC)
                     self.last_error = None
@@ -1140,10 +1148,97 @@ class SteinelCoordinator:
                     0,
                 )
 
+    async def _async_setup_status_publications(self) -> None:
+        """Let an imported RS PRO R20 SC report light changes to Home Assistant.
+
+        Its sensors switch the light through the local Light LC controller.
+        On imported lamps the light models did not publish to Home Assistant,
+        so it never learned about motion-triggered changes. Publish Light Lightness
+        and Light LC status to this entry's source address, but only where
+        the app has not configured a publication of its own.
+        """
+        if (
+            str(self.entry.data.get(CONF_PRODUCT_ID)) != RS_PRO_R20_SC_PRODUCT_ID
+            or not self.entry.data.get(CONF_EXISTING_MESH)
+            or self.node is None
+            or not self._option(CONF_REPORT_LIGHT_CHANGES, DEFAULT_REPORT_LIGHT_CHANGES)
+        ):
+            return
+        target = self.entry.data.get(CONF_SOURCE_ADDRESS)
+        if not target:
+            return
+        async with self._publication_lock:
+            for element in self.elements:
+                for model in (MODEL_LIGHT_LIGHTNESS_SERVER, MODEL_LIGHT_LC_SERVER):
+                    if model not in element.sig_models:
+                        continue
+                    # Imported meshes may bind another AppKey index than 0.
+                    app_key_index = await self._async_bound_app_key_index(
+                        element.address, model
+                    )
+                    if app_key_index is None:
+                        continue
+                    await self._async_ensure_l270_publication(
+                        element.address,
+                        model,
+                        target,
+                        0,
+                        only_if_unassigned=True,
+                        app_key_index=app_key_index,
+                    )
+
+    async def _async_bound_app_key_index(self, address: int, model: int) -> int | None:
+        """Return the only AppKey index bound to a SIG model, if exactly one."""
+        node = self.node
+        if node is None:
+            return None
+        request = address.to_bytes(2, "little") + model.to_bytes(2, "little")
+        try:
+            _src, status = await node.request(
+                self.primary_address,
+                OP_CONFIG_SIG_MODEL_APP_GET,
+                request,
+                OP_CONFIG_SIG_MODEL_APP_LIST,
+                device_key=True,
+                timeout=5,
+                response_matcher=lambda data: data[1:5] == request,
+            )
+            if len(status) < 5 or status[0] != 0:
+                raise ValueError(f"Invalid SIG Model App List: {status.hex()}")
+            indexes = unpack_key_indexes(status[5:])
+        except (TimeoutError, BleakError, ConnectionError, ValueError) as err:
+            _LOGGER.warning(
+                "Reading AppKey binding of 0x%04X model 0x%04X failed: %s",
+                address,
+                model,
+                err,
+            )
+            return None
+        if len(indexes) != 1:
+            _LOGGER.debug(
+                "Not publishing 0x%04X model 0x%04X: bound AppKeys %s",
+                address,
+                model,
+                indexes,
+            )
+            return None
+        return indexes[0]
+
     async def _async_ensure_l270_publication(
-        self, address: int, model: int, target: int, period: int
+        self,
+        address: int,
+        model: int,
+        target: int,
+        period: int,
+        *,
+        only_if_unassigned: bool = False,
+        app_key_index: int = 0,
     ) -> None:
-        """Read before writing, then validate the complete SIG publication status."""
+        """Read before writing, then validate the complete SIG publication status.
+
+        With only_if_unassigned, a publication that already targets another
+        address (configured by the STEINEL app) is left untouched.
+        """
         node = self.node
         if node is None:
             return
@@ -1153,7 +1248,8 @@ class SteinelCoordinator:
         desired = (
             element
             + target.to_bytes(2, "little")
-            + b"\x00\x00"  # HA-provisioned AppKey index 0, credential flag 0.
+            # AppKey index (0 for HA-provisioned nodes), credential flag 0.
+            + (app_key_index & 0x0FFF).to_bytes(2, "little")
             + bytes((0xFF, period, 0))
             + model_id
         )
@@ -1183,6 +1279,10 @@ class SteinelCoordinator:
                 raise ValueError(
                     f"Invalid Model Publication Get response: {status.hex()}"
                 )
+            current_target = int.from_bytes(status[3:5], "little")
+            if only_if_unassigned and current_target not in (0x0000, target):
+                record.update(skipped=True, current_target=current_target)
+                return
             changed = status[1:] != desired
             if changed:
                 src, status = await node.request(
@@ -1204,7 +1304,7 @@ class SteinelCoordinator:
         except (TimeoutError, BleakError, ConnectionError, ValueError) as err:
             record["error"] = str(err) or type(err).__name__
             _LOGGER.warning(
-                "L 270 publication setup failed on 0x%04X model 0x%04X: %s",
+                "Publication setup failed on 0x%04X model 0x%04X: %s",
                 address,
                 model,
                 record["error"],
