@@ -77,6 +77,7 @@
           "disconnect_when_idle": "Release the BLE connection when idle",
           "idle_disconnect_delay": "Idle time before disconnecting (seconds)",
           "advertisement_timeout": "Advertisement reachability timeout (seconds)",
+          "sync_clock": "Keep the lamp clock and its scheduled scene in sync (writes to the lamp)",
           "rescan_models": "Rescan models and sensor properties once when saving",
           "group_address": "Mesh group address to switch all lamps of the group (hex, e.g. C000; empty = off)",
           "remote_node": "Second L 830 SC via Mesh: same firmware and AppKey bindings required; primary address (hex, e.g. 0002; empty = off)"

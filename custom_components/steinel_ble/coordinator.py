@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from bleak.exc import BleakError
 from homeassistant.components import bluetooth
@@ -56,6 +58,7 @@ from .const import (
     CONF_SEQUENCE,
     CONF_SOURCE_ADDRESS,
     CONF_STATIC_OOB,
+    CONF_SYNC_CLOCK,
     CONF_UNICAST_ADDRESS,
     DEFAULT_ADVERTISEMENT_TIMEOUT,
     DEFAULT_BRIGHTNESS_DELAY,
@@ -66,6 +69,7 @@ from .const import (
     DEFAULT_PROVISION_ATTEMPTS,
     DEFAULT_RESTORE_BRIGHTNESS,
     DEFAULT_SENSOR_INTERVAL,
+    DEFAULT_SYNC_CLOCK,
     DEFAULT_UNICAST_ADDRESS,
     DOMAIN,
     L830_PRODUCT_ID,
@@ -81,9 +85,11 @@ from .const import (
     MODEL_LIGHT_HSL_SERVER,
     MODEL_LIGHT_LC_SERVER,
     MODEL_LIGHT_LIGHTNESS_SERVER,
+    MODEL_SCHEDULER_SERVER,
     MODEL_SCHEMA_VERSION,
     MODEL_SENSOR_SERVER,
     MODEL_STEINEL_SENSOR_EXTENSION,
+    MODEL_TIME_SERVER,
     NODE_COMPLETE,
     NODE_PENDING,
     OP_CONFIG_MODEL_PUBLICATION_GET,
@@ -118,9 +124,19 @@ from .const import (
     OP_LIGHT_LIGHTNESS_SET,
     OP_LIGHT_LIGHTNESS_SET_UNACK,
     OP_LIGHT_LIGHTNESS_STATUS,
+    OP_SCENE_GET,
+    OP_SCENE_RECALL,
+    OP_SCENE_STATUS,
+    OP_SCHEDULER_ACTION_GET,
+    OP_SCHEDULER_ACTION_STATUS,
+    OP_SCHEDULER_GET,
+    OP_SCHEDULER_STATUS,
     OP_SENSOR_GET,
     OP_SENSOR_STATUS,
     OP_STEINEL_SENSOR_DATA_STATUS,
+    OP_TIME_GET,
+    OP_TIME_SET,
+    OP_TIME_STATUS,
     OPERATING_PROFILES,
     SENSOR_SCHEMA_VERSION,
     STEINEL_COMPANY_ID,
@@ -137,8 +153,21 @@ from .sensor_protocol import (
 )
 from .sequence_store import SequenceStore
 from .state_store import restore_light_states, serialize_light_states
+from .time_sync import (
+    MeshTime,
+    ScheduleEntry,
+    decode_schedule_entry,
+    decode_time_status,
+    encode_time_set,
+    scheduled_scene,
+)
 
 _LOGGER = logging.getLogger(__name__)
+
+TIME_SYNC_INTERVAL = timedelta(hours=12)
+TIME_SYNC_RETRY = timedelta(hours=1)
+TIME_SYNC_TOLERANCE = 5  # seconds
+TIME_REQUEST_TIMEOUT = 3.0
 
 
 class SteinelConnectionError(HomeAssistantError):
@@ -498,6 +527,7 @@ class SteinelCoordinator:
             await self._async_detect_sensor_properties()
         await self._async_setup_l810_sensors()
         await self._async_refresh_light_states()
+        await self._async_sync_device_time(force=True)
         self.available = True
         self.last_connected = datetime.now(UTC)
         self._start_sensor_polling()
@@ -652,6 +682,8 @@ class SteinelCoordinator:
                         )
                         return
                     await self._async_setup_l270_publications()
+                    # The lamp clock may have lost time while disconnected.
+                    await self._async_sync_device_time(force=True)
                     self.available = True
                     self.last_connected = datetime.now(UTC)
                     self.last_error = None
@@ -1240,6 +1272,207 @@ class SteinelCoordinator:
                 CONF_SENSOR_SCHEMA_VERSION: SENSOR_SCHEMA_VERSION,
             }
         )
+
+    async def _async_sync_device_time(self, *, force: bool = False) -> None:
+        """Keep the Mesh Time Server in step with Home Assistant's clock.
+
+        The lamp's own schedule runs on this clock, which was found at a
+        stale time on RS PRO R20 SC lamps.
+        """
+        element = next(
+            (e for e in self.elements if MODEL_TIME_SERVER in e.sig_models), None
+        )
+        if element is None or not self._option(CONF_SYNC_CLOCK, DEFAULT_SYNC_CLOCK):
+            return
+        now = datetime.now(UTC)
+        due = getattr(self, "_next_time_sync", None)
+        if not force and due is not None and now < due:
+            return
+        check_scene = force
+        try:
+            node = await self.async_ensure_connected()
+            _src, data = await node.request(
+                element.address,
+                OP_TIME_GET,
+                b"",
+                OP_TIME_STATUS,
+                timeout=TIME_REQUEST_TIMEOUT,
+            )
+            current = decode_time_status(data)
+            drift = None if current is None else current.unix - now.timestamp()
+            zone = self._local_zone_minutes(now)
+            _LOGGER.debug(
+                "Device 0x%04X clock %s, drift %s s, zone %s min: %s",
+                element.address,
+                None
+                if current is None
+                else datetime.fromtimestamp(current.unix, UTC).isoformat(),
+                None if drift is None else round(drift),
+                None if current is None else current.zone_minutes,
+                data.hex(),
+            )
+            if (
+                current is None
+                or abs(drift) > TIME_SYNC_TOLERANCE
+                or current.zone_minutes != zone
+            ):
+                updated = await self._async_set_device_time(node, element.address)
+                _LOGGER.info(
+                    "Set clock of %s from %s to %s",
+                    self.address,
+                    "unset"
+                    if current is None
+                    else datetime.fromtimestamp(current.unix, UTC).isoformat(),
+                    datetime.fromtimestamp(updated.unix, UTC).isoformat(),
+                )
+                check_scene = True
+            self._next_time_sync = now + TIME_SYNC_INTERVAL
+        except Exception:
+            # Do not repeat a failing exchange on every sensor poll.
+            self._next_time_sync = now + TIME_SYNC_RETRY
+            check_scene = False
+            _LOGGER.debug("Time sync failed on 0x%04X", element.address, exc_info=True)
+        finally:
+            self._arm_idle_disconnect()
+        if check_scene:
+            await self._async_apply_scheduled_scene(element.address)
+
+    async def _async_set_device_time(self, node: MeshNode, address: int) -> MeshTime:
+        """Send Time Set and verify it with a fresh Time Get."""
+        data = b""
+        for _attempt in range(3):
+            zone = self._local_zone_minutes(datetime.now(UTC))
+            parameters = encode_time_set(datetime.now(UTC).timestamp(), zone)
+            # The Set status is not always delivered; the Get below decides.
+            with contextlib.suppress(TimeoutError):
+                await node.request(
+                    address,
+                    OP_TIME_SET,
+                    parameters,
+                    OP_TIME_STATUS,
+                    timeout=TIME_REQUEST_TIMEOUT,
+                )
+            _src, data = await node.request(
+                address, OP_TIME_GET, b"", OP_TIME_STATUS, timeout=TIME_REQUEST_TIMEOUT
+            )
+            updated = decode_time_status(data)
+            if (
+                updated is not None
+                and abs(updated.unix - datetime.now(UTC).timestamp())
+                <= TIME_SYNC_TOLERANCE
+            ):
+                return updated
+        raise ValueError(f"Time Set was not applied: {data.hex()}")
+
+    def _local_zone(self) -> tzinfo:
+        """Return Home Assistant's time zone, or UTC when unavailable."""
+        try:
+            return ZoneInfo(self.hass.config.time_zone)
+        except Exception:  # noqa: BLE001 - fall back to UTC in tests/odd setups
+            return UTC
+
+    def _local_zone_minutes(self, now: datetime) -> int:
+        """Return Home Assistant's current UTC offset (including DST)."""
+        offset = now.astimezone(self._local_zone()).utcoffset()
+        return int(offset.total_seconds() // 60) if offset else 0
+
+    async def _async_read_schedule(self, address: int) -> list[ScheduleEntry]:
+        """Read every used entry of a Mesh Scheduler Server."""
+        node = await self.async_ensure_connected()
+        _src, status = await node.request(
+            address, OP_SCHEDULER_GET, b"", OP_SCHEDULER_STATUS, timeout=3
+        )
+        if len(status) < 2:
+            raise ValueError(f"Invalid Scheduler Status: {status.hex()}")
+        mask = int.from_bytes(status[:2], "little")
+        entries: list[ScheduleEntry] = []
+        for index in range(16):
+            if mask & (1 << index):
+                _src, action = await node.request(
+                    address,
+                    OP_SCHEDULER_ACTION_GET,
+                    bytes((index,)),
+                    OP_SCHEDULER_ACTION_STATUS,
+                    timeout=TIME_REQUEST_TIMEOUT,
+                    response_matcher=lambda data, index=index: (
+                        len(data) == 10 and data[0] & 0x0F == index
+                    ),
+                )
+                entries.append(decode_schedule_entry(action))
+        return entries
+
+    async def _async_apply_scheduled_scene(self, address: int) -> None:
+        """Recall the scene the lamp's own schedule prescribes for now.
+
+        The scheduler only acts when its clock passes an entry. After the
+        clock was wrong, the lamp stays in whatever scene the stale time
+        selected, e.g. the night profile in the evening. A scene that is not
+        part of the schedule was chosen deliberately and is kept.
+        """
+        if not any(
+            e.address == address and MODEL_SCHEDULER_SERVER in e.sig_models
+            for e in self.elements
+        ):
+            return
+        try:
+            entries = await self._async_read_schedule(address)
+            local = datetime.now(UTC).astimezone(self._local_zone())
+            expected = scheduled_scene(entries, local.replace(tzinfo=None))
+            if expected is None:
+                return
+            node = await self.async_ensure_connected()
+            _src, status = await node.request(
+                address,
+                OP_SCENE_GET,
+                b"",
+                OP_SCENE_STATUS,
+                timeout=TIME_REQUEST_TIMEOUT,
+            )
+            if len(status) < 3 or status[0] != 0:
+                raise ValueError(f"Invalid Scene Status: {status.hex()}")
+            current = int.from_bytes(status[1:3], "little")
+            _LOGGER.debug(
+                "Scene of 0x%04X: current %d, scheduled %d", address, current, expected
+            )
+            if current == expected or current not in {e.scene for e in entries}:
+                return
+            async with self._lc_lock:
+                _src, status = await node.request(
+                    address,
+                    OP_SCENE_RECALL,
+                    expected.to_bytes(2, "little") + bytes((node.next_tid(),)),
+                    OP_SCENE_STATUS,
+                    timeout=TIME_REQUEST_TIMEOUT,
+                )
+            if len(status) < 3 or status[0] != 0:
+                raise ValueError(f"Scene Recall was rejected: {status.hex()}")
+            await self._async_refresh_lc_state(address)
+            _LOGGER.info(
+                "Recalled scheduled scene %d on %s (was %d)",
+                expected,
+                self.address,
+                current,
+            )
+        except Exception:
+            _LOGGER.debug(
+                "Applying the scheduled scene failed on 0x%04X", address, exc_info=True
+            )
+        finally:
+            self._arm_idle_disconnect()
+
+    async def _async_refresh_lc_state(self, primary: int) -> None:
+        """Re-read cached Light LC values of a node after a scene changed them."""
+        node = self.node_primary(primary)
+        for address, property_id in list(self.lc_properties):
+            if self.node_primary(address) != node:
+                continue
+            with contextlib.suppress(HomeAssistantError, ValueError):
+                await self.async_get_lc_property(address, property_id)
+        for address, occupancy in list(self.lc_modes):
+            if self.node_primary(address) != node:
+                continue
+            with contextlib.suppress(HomeAssistantError, ValueError):
+                await self.async_get_lc_mode(address, occupancy)
 
     async def async_get_lc_property(self, address: int, property_id: int) -> bytes:
         """Read a standard Light LC property."""
@@ -1997,6 +2230,8 @@ class SteinelCoordinator:
                 float(self._option(CONF_SENSOR_INTERVAL, DEFAULT_SENSOR_INTERVAL))
             )
             await self._async_poll_sensors()
+            if not self._light_commands:
+                await self._async_sync_device_time()
 
     async def _async_poll_sensors(self) -> None:
         """Refresh all properties in one low-priority connection session."""

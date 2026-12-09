@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Optional, off by default: keep the Mesh Time Server in sync with HA (on every
+  connection and every 12 hours, verified with a new Time Get) and recall the
+  scene the lamp's own fixed-time schedule prescribes when the clock was wrong.
+  Scenes outside the schedule are kept.
+
 ## 0.10.0
 
 - Integrate molbrich-home's contribution from #8: native Mesh group control,

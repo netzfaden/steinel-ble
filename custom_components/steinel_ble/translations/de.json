@@ -77,6 +77,7 @@
           "disconnect_when_idle": "BLE-Verbindung bei Inaktivität freigeben",
           "idle_disconnect_delay": "Leerlaufzeit bis zum Trennen (Sekunden)",
           "advertisement_timeout": "Zeitlimit für Erreichbarkeit per Advertising (Sekunden)",
+          "sync_clock": "Uhr der Leuchte und geplante Szene synchron halten (schreibt in die Leuchte)",
           "rescan_models": "Modelle und Sensoreigenschaften beim Speichern einmalig neu erkennen",
           "group_address": "Mesh-Gruppenadresse zum Schalten aller Leuchten der Gruppe (hex, z. B. C000; leer = aus)",
           "remote_node": "Zweite L 830 SC über Mesh: gleiche Firmware und AppKey-Bindungen nötig; primäre Adresse (hex, z. B. 0002; leer = aus)"
