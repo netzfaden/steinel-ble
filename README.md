@@ -411,7 +411,7 @@ the device and choose *Configure* to adjust:
 - the time after which a missing Bluetooth advertisement marks the device as
   unreachable; and
 - a one-time rescan of Composition Data and sensor properties; and
-- the optional light-change reporting described for the RS PRO R20 SC.
+- the optional light-change reporting described for the RS PRO R20 SC; and
 - the optional clock synchronisation described under *Lamp clock and schedule*.
 
 Changing an option reloads only that device. Persistent BLE connections remain

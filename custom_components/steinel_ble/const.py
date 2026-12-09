@@ -39,7 +39,7 @@ DEFAULT_PROVISION_ATTEMPTS = 3
 DEFAULT_DISCONNECT_WHEN_IDLE = False
 DEFAULT_IDLE_DISCONNECT_DELAY = 30
 DEFAULT_ADVERTISEMENT_TIMEOUT = 180
-# Writes to the lamp; imported devices stay untouched unless enabled.
+# Both write to the lamp; imported devices stay untouched unless enabled.
 DEFAULT_REPORT_LIGHT_CHANGES = False
 DEFAULT_SYNC_CLOCK = False
 
